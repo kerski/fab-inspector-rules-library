@@ -29,9 +29,11 @@ class Node {
   addEventListener(name, callback) { this.listeners[name] = callback; }
   add(option) { this.children.push(option); }
   dispatch(name) { this.listeners[name]?.(); }
+  click() { this.clicked = true; }
+  remove() {}
 }
 
-async function app({ dark = false } = {}) {
+async function app({ dark = false, modelContext } = {}) {
   const nodes = new Map();
   const document = {
     documentElement: new Node(),
@@ -53,15 +55,21 @@ async function app({ dark = false } = {}) {
     rules: [{ id: `rule-${index}`, name: `Rule ${index}`, itemType: "Report", tags: ["sample"] }],
   }));
   const source = (await readFile(new URL("../web/app.js", import.meta.url), "utf8"))
-    .replace(/^import .*;\n/, "");
+    .replace(/^import .*;\n/gm, "");
+  if (modelContext) document.modelContext = modelContext;
+  document.body = new Node("body");
   runInNewContext(source, {
+    ...await import("../web/catalog.js"),
+    ...await import("../web/webmcp.js"),
     document,
     fetch: async () => ({ ok: true, json: async () => ({
       rulesets: sets,
       source: { repository: "owner/repo", headRef: "main", commitSha: "a".repeat(40) },
     }) }),
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
-    ruleKey: (path, index) => JSON.stringify([path, index]),
+    Blob,
+    URL,
+    console,
     setTimeout,
   });
   await new Promise(resolve => setImmediate(resolve));
@@ -122,4 +130,23 @@ test("pagination and layouts preserve selections and reset when filters change",
   assert.equal($("#rule-selection-summary").textContent, "1 rule selected");
   $("#rulesets-view").dispatch("click");
   assert.equal($("#page-summary").textContent, "Page 1 of 2");
+});
+
+test("WebMCP tools are registered after loading and drive the library page", async () => {
+  const tools = new Map();
+  const $ = await app({ modelContext: { registerTool: tool => tools.set(tool.name, tool) } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(tools.has("search_rules") && tools.has("download_rules"));
+
+  const plain = value => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(tools.get("show_in_library").execute({ query: "Rule 1", view: "rules" })),
+    { view: "rules", rules: 5, rulesets: 5 });
+  assert.equal($("#search").value, "Rule 1");
+  assert.equal($("#rule-count").textContent, 5);
+
+  assert.deepEqual(plain(tools.get("select_in_library").execute({ rules: [{ ruleset: "3.json", index: 0 }], rulesets: ["1.json"] })),
+    { selectedRules: 1, selectedRulesets: 1 });
+  assert.equal($("#rule-selection-summary").textContent, "1 rule selected");
+  assert.equal(tools.get("download_rules").execute({ rules: [{ ruleset: "3.json", index: 0 }] }),
+    "Downloaded 1 rule as fab-inspector-ruleset.json.");
 });

@@ -73,17 +73,20 @@ export async function build(root, {
   const output = path.join(root, "dist");
   await rm(output, { recursive: true, force: true });
   await mkdir(output, { recursive: true });
-  const [html, styles, app, catalogModule] = await Promise.all(
-    ["index.html", "styles.css", "app.js", "catalog.js"]
+  const [html, styles, app, catalogModule, webMCPModule] = await Promise.all(
+    ["index.html", "styles.css", "app.js", "catalog.js", "webmcp.js"]
       .map(file => readFile(path.join(root, "web", file), "utf8")),
   );
-  const versionedApp = app.replace('"./catalog.js"', `"./catalog.js?v=${assetVersion(catalogModule)}"`);
+  const catalogImport = `"./catalog.js?v=${assetVersion(catalogModule)}"`;
+  const versionedWebMCP = webMCPModule.replace('"./catalog.js"', catalogImport);
+  const versionedApp = app.replace('"./catalog.js"', catalogImport)
+    .replace('"./webmcp.js"', `"./webmcp.js?v=${assetVersion(versionedWebMCP)}"`);
   const versionedHTML = html
     .replace('href="./styles.css"', `href="./styles.css?v=${assetVersion(styles)}"`)
     .replace('src="./app.js"', `src="./app.js?v=${assetVersion(versionedApp)}"`);
   for (const [file, content] of [
     ["index.html", versionedHTML], ["styles.css", styles],
-    ["app.js", versionedApp], ["catalog.js", catalogModule],
+    ["app.js", versionedApp], ["catalog.js", catalogModule], ["webmcp.js", versionedWebMCP],
   ]) {
     await writeFile(path.join(output, file), content);
   }
