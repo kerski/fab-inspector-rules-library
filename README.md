@@ -179,7 +179,7 @@ API permissions, platform support, effective security, or WAF compliance.
 
 ## Local development
 
-Requires Node.js 22+; no npm dependencies or installation step.
+Requires Node.js 22+. The site and unit tests have no npm dependencies.
 
 ```sh
 npm test
@@ -191,6 +191,19 @@ Open <http://localhost:4173>. The preview command requires Python 3. Rebuild
 after changing rulesets or files under `web/`; the preview serves `dist/`.
 Serve over HTTP rather than opening `index.html` directly so the browser can
 fetch the generated catalog and JSON files.
+
+Browser tests in `e2e/` use Playwright to check the
+[WebMCP tools](#webmcp-tools-for-in-browser-agents) in Chromium. Playwright's
+Chromium has no WebMCP agent, so the tests stub `document.modelContext`, call
+the registered tools and check that a downloaded ruleset file is saved locally.
+The tests build and serve the site automatically, or reuse a server already
+running on port 4173:
+
+```sh
+npm install
+npx playwright install chromium   # add --with-deps on a fresh Linux machine
+npm run test:e2e
+```
 
 Rule fixture tests run through GitHub Actions using the published Fab Inspector
 Docker image. Set the repository Actions variable `FAB_INSPECTOR_VERSION` to
@@ -301,6 +314,34 @@ before** its existing Fab Inspector MCP workflow:
    rules file or catalog to Fab Inspector MCP `discover_rules`, using the same
    selected tags as the subsequent inspection. Inspect actual artifacts and
    report the source, revision, scope, tags, failures and untested checks.
+
+## WebMCP tools for in-browser agents
+
+The page registers [WebMCP](https://developer.chrome.com/docs/ai/webmcp) tools
+with `document.modelContext.registerTool()`, so a browser agent can find rules
+for you and add them to your local work. Browsers without WebMCP ignore this and
+the page works as usual. Tools are registered after the collection loads. The
+browser's default `tools` Permissions Policy blocks registration in cross-origin
+iframes, so embedded copies on other sites don't expose tools.
+
+A typical request is "Find workspace security rules and save them as
+`my-rules.json`". The agent searches, exports the matching rules, then either
+writes the returned JSON to your project (if it can access files) or downloads
+it through the browser.
+
+| Tool | Effect |
+| --- | --- |
+| `search_rules`, `search_rulesets` | Search with the page's filter rules; return rule `ref`s (`{ruleset, index}`) or ruleset paths. |
+| `get_ruleset` | Return an original ruleset file, a suggested filename and its head/commit URLs. |
+| `export_rules`, `export_catalog` | Return `{filename, ruleset}` or `{filename, catalog}`, ready to save locally. |
+| `download_rules`, `download_ruleset`, `download_catalog` | Save the same JSON to your computer as a browser download. |
+| `show_in_library`, `select_in_library` | Update the page's filters, view or selections so you can review the result. |
+
+Search, get and export tools are marked `readOnlyHint: true`. Download and page
+tools change state and are marked `readOnlyHint: false`. Agents receive rule
+definitions only; nothing runs against Fabric. Review AI-suggested rules before
+using them. To try it, enable WebMCP in Chrome (see the guide above) and use an
+agent such as Chrome's example agentic extension.
 
 ## GitHub Pages
 

@@ -201,6 +201,9 @@ test("build invalidates cached client assets when scripts or styles change", asy
       app: html.match(/src="(\.\/app\.js\?v=[a-f0-9]{16})"/)?.[1],
       styles: html.match(/href="(\.\/styles\.css\?v=[a-f0-9]{16})"/)?.[1],
       catalog: app.match(/from "(\.\/catalog\.js\?v=[a-f0-9]{16})"/)?.[1],
+      webmcp: app.match(/from "(\.\/webmcp\.js\?v=[a-f0-9]{16})"/)?.[1],
+      webmcpCatalog: (await readFile(path.join(root, "dist", "webmcp.js"), "utf8"))
+        .match(/from "(\.\/catalog\.js\?v=[a-f0-9]{16})"/)?.[1],
     };
   }
   const original = await assetURLs();
@@ -219,12 +222,21 @@ test("build invalidates cached client assets when scripts or styles change", asy
   const changedCatalog = await assetURLs();
   assert.notEqual(changedCatalog.catalog, changedApp.catalog);
   assert.notEqual(changedCatalog.app, changedApp.app);
+  assert.equal(changedCatalog.webmcpCatalog, changedCatalog.catalog);
+  assert.notEqual(changedCatalog.webmcp, changedApp.webmcp);
+
+  const webMCPPath = path.join(root, "web", "webmcp.js");
+  await writeFile(webMCPPath, `${await readFile(webMCPPath, "utf8")}\n`);
+  const changedWebMCP = await assetURLs();
+  assert.notEqual(changedWebMCP.webmcp, changedCatalog.webmcp);
+  assert.notEqual(changedWebMCP.app, changedCatalog.app);
+  assert.equal(changedWebMCP.catalog, changedCatalog.catalog);
 
   const stylesPath = path.join(root, "web", "styles.css");
   await writeFile(stylesPath, `${await readFile(stylesPath, "utf8")}\n`);
   const changedStyles = await assetURLs();
-  assert.notEqual(changedStyles.styles, changedCatalog.styles);
-  assert.equal(changedStyles.app, changedCatalog.app);
+  assert.notEqual(changedStyles.styles, changedWebMCP.styles);
+  assert.equal(changedStyles.app, changedWebMCP.app);
 });
 
 test("catalog exports only selected complete rulesets in Fab Inspector's format", () => {

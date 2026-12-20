@@ -1,4 +1,5 @@
-import { rulesetURL, createCatalog, createRuleset, ruleKey } from "./catalog.js";
+import { rulesetURL, createCatalog, createRuleset, ruleKey, ruleName, itemTypes, matchCollection } from "./catalog.js";
+import { createTools, registerTools } from "./webmcp.js";
 
 const $ = selector => document.querySelector(selector);
 const state = { rulesets: [], selected: new Set(), selectedRules: new Set(), source: null, view: "rulesets", layout: "cards", pages: { rulesets: 1, rules: 1 }, ready: false };
@@ -26,16 +27,6 @@ function element(tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
-}
-
-function ruleName(rule, index) {
-  return typeof rule.name === "string" && rule.name ? rule.name
-    : typeof rule.id === "string" && rule.id ? rule.id : `Rule ${index + 1}`;
-}
-
-function itemTypes(rule) {
-  const values = Array.isArray(rule.itemType) ? rule.itemType : [rule.itemType];
-  return values.filter(value => typeof value === "string" && value);
 }
 
 function tags(values) {
@@ -208,23 +199,7 @@ function render() {
   const type = $("#item-type").value;
   const selectedSet = $("#ruleset").value;
   const tagQuery = $("#tags").value.trim().toLocaleLowerCase();
-  const matchesRule = rule => (!type || itemTypes(rule).includes(type))
-    && (!tagQuery || Array.isArray(rule.tags)
-      && rule.tags.some(tag => typeof tag === "string" && tag.toLocaleLowerCase().includes(tagQuery)));
-  const matchesSearch = value => JSON.stringify(value).toLocaleLowerCase().includes(query);
-  const rules = [];
-  const rulesets = [];
-  for (const set of state.rulesets) {
-    if (selectedSet && set.path !== selectedSet) continue;
-    if ((!type && !tagQuery || set.rules.some(matchesRule)) && matchesSearch(set)) {
-      rulesets.push({ set, name: set.name });
-    }
-    set.rules.forEach((rule, index) => {
-      if (matchesRule(rule) && matchesSearch([rule, set.name, set.description, set.path])) {
-        rules.push({ set, rule, index, name: ruleName(rule, index) });
-      }
-    });
-  }
+  const { rules, rulesets } = matchCollection(state.rulesets, { query, type, ruleset: selectedSet, tags: tagQuery });
   $("#rule-count").textContent = rules.length;
   $("#ruleset-count").textContent = rulesets.length;
   const entries = state.view === "rules" ? rules : rulesets;
@@ -340,6 +315,42 @@ $("#copy").addEventListener("click", async () => {
   }
 });
 
+function registerAgentTools() {
+  const context = document.modelContext ?? globalThis.navigator?.modelContext;
+  if (typeof context?.registerTool !== "function") return;
+  registerTools(context, createTools({
+    rulesets: () => state.rulesets,
+    source: () => state.source,
+    async readRuleset(set) {
+      const response = await fetch(sourceURL(set));
+      if (!response.ok) throw new Error(`Unable to read ${set.path}: HTTP ${response.status}`);
+      return response.json();
+    },
+    download: downloadJSON,
+    downloadFile: downloadSet,
+    show({ query, itemType, tags, ruleset, view }) {
+      $("#search").value = query;
+      $("#item-type").value = itemType;
+      $("#tags").value = tags;
+      $("#ruleset").value = ruleset;
+      state.view = view;
+      resetPages();
+      render();
+      return { view, rules: Number($("#rule-count").textContent), rulesets: Number($("#ruleset-count").textContent) };
+    },
+    select(changes, mode) {
+      for (const [target, keys] of [[state.selectedRules, changes.rules], [state.selected, changes.rulesets]]) {
+        if (!keys) continue;
+        if (mode === "replace") target.clear();
+        for (const key of keys) mode === "remove" ? target.delete(key) : target.add(key);
+      }
+      updateSelection();
+      render();
+      return { selectedRules: state.selectedRules.size, selectedRulesets: state.selected.size };
+    },
+  }));
+}
+
 async function load() {
   try {
     const response = await fetch("./catalog.json");
@@ -361,6 +372,7 @@ async function load() {
     for (const set of state.rulesets) $("#ruleset").add(new Option(set.name, set.path));
     state.ready = true;
     render();
+    registerAgentTools();
   } catch (error) {
     $("#catalog-summary").textContent = "Collection unavailable";
     $("#results-summary").textContent = "Unable to load the library";
